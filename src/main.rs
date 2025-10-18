@@ -1,115 +1,26 @@
-use std::{io::Write, ops::ControlFlow};
+mod grid;
 
 use minifb::{Key, Window, WindowOptions};
 use rand::{Rng, rng, rngs::ThreadRng};
 
-struct Grid {
-    is_occupied: Vec<bool>, // row-major
-    width: usize,
-    height: usize,
+use crate::grid::Grid;
+
+const WIDTH: usize = 320;
+const HEIGHT: usize = 200;
+const PX_PER_CELL: usize = 4;
+
+struct KawasakiSwap {
+    x1: usize,
+    y1: usize,
+    x2: usize,
+    y2: usize,
 }
 
-impl Grid {
-    fn is_occupied(&self, x: usize, y: usize) -> bool {
-        self.is_occupied[x + y * self.width]
-    }
-
-    fn toggle(&mut self, x: usize, y: usize) {
-        let b = &mut self.is_occupied[x + y * self.width];
-        *b = !*b;
-    }
-
-    fn energy_diff_if_toggled(&self, x: usize, y: usize) -> i8 {
-        let mut occupied_neighbors = 0;
-        if x > 0 && self.is_occupied(x - 1, y) {
-            occupied_neighbors += 1;
-        }
-        if x + 1 < self.width && self.is_occupied(x + 1, y) {
-            occupied_neighbors += 1;
-        }
-        if y > 0 && self.is_occupied(x, y - 1) {
-            occupied_neighbors += 1;
-        }
-        if y + 1 < self.height && self.is_occupied(x, y + 1) {
-            occupied_neighbors += 1;
-        }
-
-        if self.is_occupied(x, y) {
-            // toggling this off will increase energy
-            occupied_neighbors
-        } else {
-            // toggling this on will decrease energy
-            -occupied_neighbors
-        }
-    }
-
-    fn print_to_stdout(&self) {
-        let mut lock = std::io::stdout().lock();
-        write!(lock, "\x1B[2J\x1B[1;1H").ok();
-        for y in 0..self.height {
-            for x in 0..self.width {
-                write!(lock, "{}", if self.is_occupied(x, y) { "X" } else { "-" }).ok();
-            }
-            writeln!(lock).ok();
-        }
-    }
-
-    fn random_point(&self, rng: &mut ThreadRng) -> (usize, usize) {
-        let x = rng.random_range(0..self.width);
-        let y = rng.random_range(0..self.height);
-        (x, y)
-    }
-}
-
-// fn main() {
-//     // Create a starting grid
-//     let mut grid = Grid {
-//         is_occupied: vec![],
-//         width: 80,
-//         height: 20,
-//     };
-//     grid.is_occupied = vec![false; grid.width * grid.height];
-
-//     // // ICE_BLOCK
-//     // for x in 0..(grid.width / 2) {
-//     //     for y in 0..grid.height {
-//     //         grid.toggle(x, y);
-//     //     }
-//     // }
-
-//     // CHECKERBOARD
-//     for x in 0..grid.width {
-//         for y in 0..grid.height {
-//             if (x + y) % 2 == 0 {
-//                 grid.toggle(x, y);
-//             }
-//         }
-//     }
-
-//     let rng = rng();
-//     // kawasaki(grid, rng);
-//     glauber(grid, rng);
-// }
-
-fn kawasaki(mut grid: Grid, mut rng: ThreadRng) -> ! {
-    let temperature = 1.1;
-
-    loop {
-        // Print the grid
-        grid.print_to_stdout();
-        println!("\nT = {temperature}");
-
-        kawasaki_step(&mut grid, &mut rng, temperature);
-
-        // temperature += 0.0001;
-    }
-}
-
-fn kawasaki_step(
+fn random_kawasaki_step(
     grid: &mut Grid,
     rng: &mut ThreadRng,
     temperature: f64,
-) -> Option<(usize, usize, usize, usize)> {
+) -> Option<KawasakiSwap> {
     let (x1, y1) = grid.random_point(rng);
     let (x2, y2) = grid.random_point(rng);
 
@@ -123,8 +34,7 @@ fn kawasaki_step(
     // consider a swap!
 
     // Boltzmann law: P[X] is proportional to exp(-E(X) / T)
-    // P[X2] / P[X1] = exp(E(X1) - E(X2) / T)
-    // since E(Xi) = -neighbors(Xi), we want to compute E(X1) - E(X2).
+    // P[X2] / P[X1] = exp(-(E(X2) - E(X1)) / T)
     let energy_diff = grid.energy_diff_if_toggled(x1, y1) + grid.energy_diff_if_toggled(x2, y2);
     let energy_diff: f64 = energy_diff.into();
     let q = (-energy_diff / temperature).exp();
@@ -133,39 +43,25 @@ fn kawasaki_step(
     if rng.random_bool(transition_probability) {
         grid.toggle(x1, y1);
         grid.toggle(x2, y2);
-        Some((x1, y1, x2, y2))
+        Some(KawasakiSwap { x1, y1, x2, y2 })
     } else {
         None
     }
 }
 
-fn glauber(mut grid: Grid, mut rng: ThreadRng) {
-    let temperature = 0.4;
-    let mut chempot = -2.0;
-    let mut ascending = false;
+struct GlauberToggle {
+    x: usize,
+    y: usize,
+}
 
-    loop {
-        // Print the grid
-        grid.print_to_stdout();
-        println!("\nT = {temperature}, C = {chempot:.2}");
-
-        for _ in 0..100 {
-            glauber_step(&mut grid, &mut rng, temperature, chempot);
-        }
-
-        // temperature += 0.0001;
-        if chempot > -1.0 {
-            ascending = false;
-        }
-        if chempot < -3.0 {
-            ascending = true;
-        }
-        if ascending {
-            chempot += 0.0005;
-        } else {
-            chempot -= 0.0005;
-        }
-    }
+fn random_glauber_step(
+    grid: &mut Grid,
+    rng: &mut ThreadRng,
+    temperature: f64,
+    chempot: f64,
+) -> Option<GlauberToggle> {
+    let (x, y) = grid.random_point(rng);
+    glauber_step(grid, rng, temperature, chempot, x, y).map(|()| GlauberToggle { x, y })
 }
 
 fn glauber_step(
@@ -173,19 +69,21 @@ fn glauber_step(
     rng: &mut ThreadRng,
     temperature: f64,
     chempot: f64,
-) -> Option<(usize, usize)> {
-    let x = rng.random_range(0..grid.width);
-    let y = rng.random_range(0..grid.height);
-    let b = grid.is_occupied(x, y);
+    x: usize,
+    y: usize,
+) -> Option<()> {
+    let is_occupied = grid.is_occupied(x, y);
 
     // consider toggling it!
 
     // Boltzmann law: P[X] is proportional to exp(-E(X) / T + C/T N(X)),
     // which is exp(-(E(X) - C N(X)) / T).
     let mut ec_diff: f64 = grid.energy_diff_if_toggled(x, y).into();
-    if b {
-        ec_diff += chempot; // a molecule will be removed
+    if is_occupied {
+        // if it was occupied, N goes down by 1, so E_C goes down by -C
+        ec_diff += chempot;
     } else {
+        // vice versa if we add a molecule
         ec_diff -= chempot;
     }
 
@@ -195,15 +93,11 @@ fn glauber_step(
     let transition_probability = q / (1.0 + q);
     if rng.random_bool(transition_probability) {
         grid.toggle(x, y);
-        Some((x, y))
+        Some(())
     } else {
         None
     }
 }
-
-const WIDTH: usize = 320;
-const HEIGHT: usize = 200;
-const PX_PER_CELL: usize = 4;
 
 fn main() {
     let mut window = Window::new(
@@ -218,16 +112,11 @@ fn main() {
     // window.set_target_fps(60);
 
     // Create a starting grid
-    let mut grid = Grid {
-        is_occupied: vec![],
-        width: WIDTH,
-        height: HEIGHT,
-    };
-    grid.is_occupied = vec![false; grid.width * grid.height];
+    let mut grid = Grid::new(WIDTH, HEIGHT);
 
     // CHECKERBOARD
-    for x in 0..grid.width {
-        for y in 0..grid.height {
+    for x in 0..grid.width() {
+        for y in 0..grid.height() {
             if (x + y) % 2 == 0 {
                 grid.toggle(x, y);
             }
@@ -249,8 +138,8 @@ fn main() {
             }
         }
     };
-    for x in 0..grid.width {
-        for y in 0..grid.height {
+    for x in 0..grid.width() {
+        for y in 0..grid.height() {
             update_square(&grid, &mut buffer, x, y);
         }
     }
@@ -266,8 +155,8 @@ fn main() {
             //     update_square(&grid, &mut buffer, x1, y1);
             //     update_square(&grid, &mut buffer, x2, y2);
             // }
-            if let Some((x, y)) = glauber_step(&mut grid, &mut rng, temperature, chempot) {
-                update_square(&grid, &mut buffer, x, y);
+            if let Some(t) = random_glauber_step(&mut grid, &mut rng, temperature, chempot) {
+                update_square(&grid, &mut buffer, t.x, t.y);
             }
         }
 
@@ -283,7 +172,7 @@ fn main() {
             chempot -= 0.0005;
         }
 
-        println!("\nT = {temperature}, C = {chempot:.2}");
+        println!("T = {temperature}, C = {chempot:.2}");
 
         // We unwrap here as we want this code to exit if it fails. Real applications may want to handle this in a different way
         window
