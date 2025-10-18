@@ -144,6 +144,9 @@ fn main() {
         }
     }
 
+    let param_renderer =
+        minifb_fonts::font6x8::new_renderer(WIDTH * PX_PER_CELL, HEIGHT * PX_PER_CELL, 0);
+
     let temperature = 0.4;
     let mut chempot = -2.0;
     let mut ascending = false;
@@ -172,7 +175,15 @@ fn main() {
             chempot -= 0.0005;
         }
 
-        println!("T = {temperature}, C = {chempot:.2}");
+        // trial and error to get this to wrap the numbers nicely
+        for i in 0..106 {
+            for j in 0..16 {
+                buffer[i + WIDTH * PX_PER_CELL * j] = 0xDDDDDD;
+            }
+        }
+
+        let params = format!("T = {temperature}, C = {chempot:.2}");
+        param_renderer.draw_text(&mut buffer, 4, 4, &params);
 
         // We unwrap here as we want this code to exit if it fails. Real applications may want to handle this in a different way
         window
