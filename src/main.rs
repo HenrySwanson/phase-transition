@@ -201,9 +201,9 @@ fn glauber_step(
     }
 }
 
-const WIDTH: usize = 80;
-const HEIGHT: usize = 20;
-const PX_PER_CELL: usize = 10;
+const WIDTH: usize = 320;
+const HEIGHT: usize = 200;
+const PX_PER_CELL: usize = 4;
 
 fn main() {
     let mut window = Window::new(
